@@ -251,6 +251,62 @@ void main() {
     await closeEditor(tester);
   });
 
+  testWidgets('moving a parent down takes it past the item after its children', (
+    tester,
+  ) async {
+    tallScreen(tester);
+    final id = await createList(tester, ['Bakery', 'Rye', 'Dairy', 'Fruit']);
+    await tester.runAsync(() async {
+      final lists = ChecklistRepository(db.noteDao);
+      await lists.setIndent(id, (await lists.items(id))[1].id, 1);
+    });
+    await pump(tester, EditorScreen(noteId: id));
+    final handle = tester.ensureSemantics();
+
+    final row = tester.getSemantics(find.byType(ChecklistRow).first);
+    row.owner!.performAction(
+      row.id,
+      SemanticsAction.customAction,
+      CustomSemanticsAction.getIdentifier(
+        const CustomSemanticsAction(label: 'Move down'),
+      ),
+    );
+    await settle(tester);
+
+    expect(await itemsOf(tester, id), [
+      ('Dairy', 0, false),
+      ('Bakery', 0, false),
+      ('Rye', 1, false),
+      ('Fruit', 0, false),
+    ]);
+    handle.dispose();
+    await closeEditor(tester);
+  });
+
+  testWidgets('typing right after joining two lines keeps both', (
+    tester,
+  ) async {
+    tallScreen(tester);
+    final id = await createList(tester, ['Oat ', 'milk']);
+    await pump(tester, EditorScreen(noteId: id));
+    // The line above has the focus when the joined text arrives, as it does
+    // when the join lands before the list is drawn again.
+    final above = tester.widget<TextField>(find.byType(TextField).at(1));
+
+    await tester.showKeyboard(find.widgetWithText(TextField, 'milk'));
+    controllerOf(tester, 'milk').selection = const TextSelection.collapsed(
+      offset: 0,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    above.focusNode!.requestFocus();
+    await settle(tester);
+
+    expect(above.controller!.text, 'Oat milk');
+    expect(above.controller!.selection.baseOffset, 4);
+    expect(await itemsOf(tester, id), [('Oat milk', 0, false)]);
+    await closeEditor(tester);
+  });
+
   testWidgets('backspace in an empty item removes it and returns above', (
     tester,
   ) async {

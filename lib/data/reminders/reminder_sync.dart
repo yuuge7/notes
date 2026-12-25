@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:notes/core/util/clip_text.dart';
 import 'package:notes/core/util/reminder_time.dart';
 import 'package:notes/data/repository/reminder_repository.dart';
 import 'package:notes/domain/model/note.dart';
@@ -27,6 +28,10 @@ class ReminderSync {
 
   /// What this sync has handed to the scheduler, by notification id.
   final _scheduled = <int, ScheduledReminder>{};
+
+  /// One-off reminders whose time had come by the last pass, by notification
+  /// id, with the time each was set for. Any may still be on screen.
+  var _rung = <int, DateTime>{};
   StreamSubscription<List<(int, Note)>>? _subscription;
   Future<void> _queue = Future.value();
 
@@ -82,7 +87,6 @@ class ReminderSync {
     }
 
     if (_fresh) {
-      _fresh = false;
       _scheduled.clear();
       for (final id in await _scheduler.pendingIds()) {
         final keep =
@@ -92,10 +96,25 @@ class ReminderSync {
             ReminderIds.isSnooze(id);
         if (!keep) await _scheduler.cancel(id);
       }
+      _fresh = false;
     }
 
+    // A reminder that rang and has since been done, moved, or removed, or
+    // whose note is in the trash: its notification is out of date, and its
+    // buttons would do nothing.
+    for (final MapEntry(key: id, value: setFor) in _rung.entries) {
+      if (rung[id] != setFor) await _scheduler.cancel(id);
+    }
+    _rung = rung;
+
     for (final MapEntry(key: id, value: reminder) in wanted.entries) {
-      if (_scheduled[id] == reminder) continue;
+      final previous = _scheduled[id];
+      if (previous == reminder) continue;
+      // Moved to another time: the notification of the old one may be on
+      // screen, where the new one would not replace it until it rings.
+      if (previous != null && previous.setFor != reminder.setFor) {
+        await _scheduler.cancel(id);
+      }
       await _scheduler.schedule(reminder);
       _scheduled[id] = reminder;
     }
@@ -169,7 +188,7 @@ class ReminderSync {
       noteId: note.id,
       title: heading,
       body: body.length > _bodyLimit
-          ? '${body.substring(0, _bodyLimit).trimRight()}…'
+          ? '${clipText(body, _bodyLimit).trimRight()}…'
           : body,
       at: at,
       setFor: note.reminderAt!,

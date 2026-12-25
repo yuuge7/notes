@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:notes/core/util/ids.dart';
 import 'package:notes/core/util/sort_key.dart';
 import 'package:notes/data/db/database.dart';
@@ -56,9 +57,9 @@ class LabelRepository {
   static String? cleanName(String raw) {
     final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (name.isEmpty) return null;
-    return name.length <= maxLength
-        ? name
-        : name.substring(0, maxLength).trimRight();
+    // Counted in characters as read, the way the name field limits typing, so
+    // an emoji is one and is never cut in half.
+    return name.characters.take(maxLength).toString().trimRight();
   }
 
   /// The label called [name], ignoring case. One is made at the end of the
@@ -117,14 +118,21 @@ class LabelRepository {
   });
 
   /// Places [id] between the labels with [prevKey] and [nextKey]; null is an
-  /// open end.
+  /// open end. A deleted label keeps its place, which undo gives back to it,
+  /// so the moved one goes right beside a neighbour, clear of those between.
   Future<void> reorder(String id, {String? prevKey, String? nextKey}) =>
-      _dao.updateLabel(
-        id,
-        LabelsCompanion(
-          sortKey: Value(SortKey.between(prevKey ?? '', nextKey ?? '')),
-        ),
-      );
+      _dao.inTransaction(() async {
+        final low = prevKey ?? await _dao.labelKeyBelow(nextKey, except: id);
+        final high = prevKey == null
+            ? nextKey
+            : await _dao.labelKeyAbove(prevKey, except: id);
+        await _dao.updateLabel(
+          id,
+          LabelsCompanion(
+            sortKey: Value(SortKey.between(low ?? '', high ?? '')),
+          ),
+        );
+      });
 
   /// Puts [labelId] on every note in [noteIds], or takes it off. Each note is
   /// stamped as edited. A label deleted meanwhile, as under a note begun on

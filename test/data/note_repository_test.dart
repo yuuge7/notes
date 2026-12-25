@@ -196,6 +196,50 @@ void main() {
 
       expect(await titles(Shelf.active), ['C', 'A', 'B']);
     });
+
+    test('a note moved between two on a page clears those not shown there', () async {
+      final d = await repository.create(title: 'D');
+      final hidden = await repository.create(title: 'Hidden');
+      final b = await repository.create(title: 'B');
+      final a = await repository.create(title: 'A');
+      // Grid order is A, B, Hidden, D. A page without Hidden shows B next to
+      // D, and A is dropped between them, over and over from either side.
+      for (var i = 0; i < 6; i++) {
+        final moved = i.isEven ? a : b;
+        final above = i.isEven ? b : a;
+        final key = (await repository.load(above.id))!.sortKey;
+        await repository.reorder(moved.id, prevKey: key, nextKey: d.sortKey);
+
+        final keys = [
+          for (final note in await repository.watch(Shelf.active).first)
+            note.sortKey,
+        ];
+        expect(keys.toSet(), hasLength(4));
+        expect((await repository.load(moved.id))!.sortKey, isNot(hidden.sortKey));
+        final order = await titles(Shelf.active);
+        expect(order.indexOf(moved.title), order.indexOf(above.title) + 1);
+      }
+    });
+
+    test('a note restored from the trash does not tie with a newer one', () async {
+      await repository.create(title: 'A');
+      final b = await repository.create(title: 'B');
+      await repository.delete(b.id);
+      final c = await repository.create(title: 'C');
+
+      await repository.restore(b.id);
+
+      expect(c.sortKey, isNot((await repository.load(b.id))!.sortKey));
+      expect(await titles(Shelf.active), ['C', 'B', 'A']);
+    });
+
+    test('notes made at the same moment each get a place', () async {
+      final made = await Future.wait([
+        for (var i = 0; i < 5; i++) repository.create(title: '$i'),
+      ]);
+
+      expect({for (final note in made) note.sortKey}, hasLength(5));
+    });
   });
 
   group('copies', () {

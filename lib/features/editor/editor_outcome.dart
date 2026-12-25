@@ -64,7 +64,8 @@ Future<void> openEditor(
   List<File> initialPhotos = const [],
   bool addItem = false,
 }) async {
-  final outcome = await Navigator.of(context).push<EditorOutcome>(
+  final navigator = Navigator.of(context);
+  final outcome = await navigator.push<EditorOutcome>(
     MaterialPageRoute<EditorOutcome>(
       builder: (_) => EditorScreen(
         noteId: noteId,
@@ -77,16 +78,22 @@ Future<void> openEditor(
       ),
     ),
   );
-  if (context.mounted) await applyEditorOutcome(context, repository, outcome);
+  await applyEditorOutcome(navigator, repository, outcome);
 }
 
+/// Does what the editor asked for as it closed.
+///
+/// Takes the [navigator] the editor was on rather than the context it was
+/// opened from: a card may leave the page while its editor is open, as when
+/// its label is taken off on that label's page, and the note must still be
+/// archived or deleted.
 Future<void> applyEditorOutcome(
-  BuildContext context,
+  NavigatorState navigator,
   NoteRepository repository,
   EditorOutcome? outcome,
 ) async {
-  if (outcome == null) return;
-  final messenger = ScaffoldMessenger.of(context);
+  if (outcome == null || !navigator.mounted) return;
+  final messenger = ScaffoldMessenger.of(navigator.context);
 
   switch (outcome) {
     case ArchiveChanged(:final noteId, :final archived):
@@ -111,6 +118,6 @@ Future<void> applyEditorOutcome(
       showMessage(messenger, 'Note deleted forever');
     case Copied(:final copyId):
       showMessage(messenger, 'Copy made');
-      await openEditor(context, repository, noteId: copyId);
+      await openEditor(navigator.context, repository, noteId: copyId);
   }
 }

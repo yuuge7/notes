@@ -15,6 +15,20 @@ void main() {
     expect(sections.map((s) => s.$1.label), ['TODAY', 'YESTERDAY']);
   });
 
+  test('yesterday is the day before, whatever the clocks did', () {
+    // Checked over a year, so it covers the days the clocks change wherever
+    // the test runs.
+    for (var i = 0; i < 366; i++) {
+      final today = DateTime(2026, 1, 2 + i, 9);
+      final sections = groupByDay(
+        [DateTime(2026, 1, 1 + i, 12)],
+        (value) => value,
+        now: today,
+      );
+      expect(sections.single.$1.label, 'YESTERDAY', reason: '$today');
+    }
+  });
+
   test('labels older days this year without the year', () {
     final sections = group([DateTime(2026, 9, 7, 12)]);
     expect(sections.single.$1.label, '07 SEP');

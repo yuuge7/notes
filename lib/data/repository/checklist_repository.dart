@@ -22,7 +22,8 @@ class ChecklistRepository {
   /// The note's items in order, checked and unchecked together.
   Future<List<ChecklistItem>> items(String noteId) => _dao.itemsOf(noteId);
 
-  /// Adds an item directly after [afterItemId], or at the end of the list.
+  /// Adds an item directly after [afterItemId], or at the end of the list
+  /// when that is null or an item since removed.
   ///
   /// Without an explicit [indent], a new item takes the indent of the item it
   /// follows, so a new line inside an indented group stays in the group.
@@ -33,9 +34,8 @@ class ChecklistRepository {
     int? indent,
   }) => _dao.inTransaction(() async {
     final all = await _dao.itemsOf(noteId);
-    final index = afterItemId == null
-        ? all.length - 1
-        : all.indexWhere((item) => item.id == afterItemId);
+    final found = all.indexWhere((item) => item.id == afterItemId);
+    final index = found < 0 ? all.length - 1 : found;
     final previous = index >= 0 ? all[index] : null;
     final next = index + 1 < all.length ? all[index + 1] : null;
 
@@ -110,9 +110,9 @@ class ChecklistRepository {
       });
 
   /// Joins an item onto the end of the open item above it, as backspace at the
-  /// start of a line does. Returns the item that remains and where the cursor
-  /// belongs in it, or null when there is no item above.
-  Future<({String itemId, int cursor})?> mergeIntoPrevious(
+  /// start of a line does. Returns the item that remains, its text now, and
+  /// where the cursor belongs in it, or null when there is no item above.
+  Future<({String itemId, String text, int cursor})?> mergeIntoPrevious(
     String noteId,
     String itemId,
   ) => _dao.inTransaction(() async {
@@ -121,21 +121,24 @@ class ChecklistRepository {
     if (index <= 0) return null;
 
     final previous = open[index - 1];
+    final text = '${previous.text}${open[index].text}';
     await _dao.updateItem(
       previous.id,
-      ChecklistItemsCompanion(
-        content: Value('${previous.text}${open[index].text}'),
-      ),
+      ChecklistItemsCompanion(content: Value(text)),
     );
     await _dao.deleteItem(itemId);
     await _fixIndents(noteId);
     await _dao.touchNote(noteId);
-    return (itemId: previous.id, cursor: previous.text.length);
+    return (itemId: previous.id, text: text, cursor: previous.text.length);
   });
 
   /// Moves an item, with its children if it has any, so it sits after
-  /// [afterItemId] and before [beforeItemId]. A null end is open. Dropping a
-  /// block inside itself changes nothing.
+  /// [afterItemId] and before [beforeItemId], its neighbours in the list as
+  /// shown. A null end is open. Dropping a block inside itself changes nothing.
+  ///
+  /// Checked items folded out of sight may sit between the two neighbours. A
+  /// top-level item goes below them, so it does not take over the checked
+  /// children of the item above; a child goes above them, next to its parent.
   Future<void> move(
     String noteId,
     String itemId, {
@@ -152,15 +155,34 @@ class ChecklistRepository {
       return;
     }
 
-    String keyOf(String? id) =>
-        id == null ? '' : all.firstWhere((item) => item.id == id).sortKey;
-    final nextKey = keyOf(beforeItemId);
-    var key = keyOf(afterItemId);
-    for (final item in block) {
-      key = SortKey.between(key, nextKey);
+    final rest = [
+      for (final item in all)
+        if (!blockIds.contains(item.id)) item,
+    ];
+    final after = rest.indexWhere((item) => item.id == afterItemId);
+    final before = rest.indexWhere((item) => item.id == beforeItemId);
+    final int at;
+    if (after >= 0 && (block.first.indent == 1 || before < 0)) {
+      at = before < 0 && block.first.indent == 0 ? rest.length : after + 1;
+    } else if (before >= 0) {
+      at = before;
+    } else {
+      return;
+    }
+
+    final low = at > 0 ? rest[at - 1].sortKey : '';
+    final high = at < rest.length ? rest[at].sortKey : '';
+    // Two items may share a key, left by versions that did not look at the
+    // items between. Nothing fits between them, so the list is keyed afresh.
+    final fits = low.isEmpty || high.isEmpty || low.compareTo(high) < 0;
+    final moved = fits ? block : [...rest.take(at), ...block, ...rest.skip(at)];
+    final keys = fits
+        ? SortKey.spread(block.length, after: low, before: high)
+        : SortKey.spread(moved.length);
+    for (final (index, item) in moved.indexed) {
       await _dao.updateItem(
         item.id,
-        ChecklistItemsCompanion(sortKey: Value(key)),
+        ChecklistItemsCompanion(sortKey: Value(keys[index])),
       );
     }
     await _fixIndents(noteId);
@@ -208,14 +230,14 @@ class ChecklistRepository {
     final note = await _dao.loadNote(noteId);
     if (note == null || note.isChecklist) return;
 
-    var key = '';
-    for (final entry in ChecklistRules.fromText(note.body)) {
-      key = SortKey.between(key, '');
+    final entries = ChecklistRules.fromText(note.body);
+    final keys = SortKey.spread(entries.length);
+    for (final (index, entry) in entries.indexed) {
       await _dao.upsertItem(
         ChecklistItemsCompanion.insert(
           id: newId(),
           noteId: noteId,
-          sortKey: key,
+          sortKey: keys[index],
           updatedAtMs: _now,
           content: Value(entry.text),
           checked: Value(entry.checked),

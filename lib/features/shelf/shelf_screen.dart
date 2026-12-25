@@ -38,11 +38,15 @@ class ShelfScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final notesAsync = ref.watch(shelfNotesProvider(shelf));
-    final selection = ref.watch(noteSelectionProvider(shelf));
     final layout = ref.watch(notesLayoutModeProvider);
     final columns = NotesScreen.columnsFor(layout);
     final page = notesAsync.value;
     final notes = page?.notes ?? const <Note>[];
+    // A selected note can leave the shelf by another way, such as a
+    // notification's page; the bar then has nothing to act on.
+    final selection = ref
+        .watch(noteSelectionProvider(shelf))
+        .intersection({for (final note in notes) note.id});
     final colors = Theme.of(context).colors;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final retention =

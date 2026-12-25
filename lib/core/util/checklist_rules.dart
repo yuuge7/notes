@@ -48,7 +48,11 @@ abstract final class ChecklistRules {
     return fixes;
   }
 
-  static final _mark = RegExp(r'^(☐|☑|\[ \]|\[x\]|[-*•])\s*', caseSensitive: false);
+  /// A bullet needs a space after it: "-5 degrees" and "*args" are text.
+  static final _mark = RegExp(
+    r'^(?:(☐|☑|\[ \]|\[x\])\s*|([-*•])(?:\s+|$))',
+    caseSensitive: false,
+  );
 
   /// Lines of text as checklist entries.
   ///
@@ -65,7 +69,7 @@ abstract final class ChecklistRules {
 
       final mark = _mark.firstMatch(line);
       if (mark != null) {
-        final symbol = mark.group(1)!.toLowerCase();
+        final symbol = mark.group(1)?.toLowerCase();
         checked = symbol == '☑' || symbol == '[x]';
         line = line.substring(mark.end).trim();
       }

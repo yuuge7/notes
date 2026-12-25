@@ -213,17 +213,50 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     ];
   }
 
-  /// A sort key that places a note above every other note.
+  /// A sort key that places a note above every other note, those in the trash
+  /// included: restored, they come back to the place they had.
   Future<String> topSortKey() async {
     final row =
         await (selectOnly(notes)
               ..addColumns([notes.sortKey])
-              ..where(notes.deleted.equals(false))
               ..orderBy([OrderingTerm(expression: notes.sortKey)])
               ..limit(1))
             .getSingleOrNull();
     final lowest = row?.read(notes.sortKey);
     return lowest == null ? SortKey.first : SortKey.before(lowest);
+  }
+
+  /// The nearest sort key above [key] that any note but [except] holds, on
+  /// whatever shelf, or null when there is none.
+  Future<String?> noteKeyAbove(String key, {required String except}) =>
+      _keyBeside(notes, notes.id, notes.sortKey, key, except, above: true);
+
+  /// The nearest sort key below [key], as [noteKeyAbove]. Null for a null
+  /// [key].
+  Future<String?> noteKeyBelow(String? key, {required String except}) =>
+      _keyBeside(notes, notes.id, notes.sortKey, key, except, above: false);
+
+  Future<String?> _keyBeside(
+    TableInfo<Table, Object?> table,
+    GeneratedColumn<String> id,
+    GeneratedColumn<String> sortKey,
+    String? key,
+    String except, {
+    required bool above,
+  }) async {
+    if (key == null) return null;
+    final nearest = above ? sortKey.min() : sortKey.max();
+    final row =
+        await (selectOnly(table)
+              ..addColumns([nearest])
+              ..where(
+                (above
+                        ? sortKey.isBiggerThanValue(key)
+                        : sortKey.isSmallerThanValue(key)) &
+                    id.equals(except).not(),
+              ))
+            .getSingle();
+    return row.read(nearest);
   }
 
   // A plain insert, never insert-or-replace: replacing a row deletes it
@@ -338,13 +371,14 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     return [for (final row in rows) row.toDomain()];
   }
 
+  /// The last place taken among the images of [noteId], removed ones
+  /// included, since undo puts them back where they were.
   Future<String?> lastAttachmentSortKey(String noteId) async {
     final row =
         await (selectOnly(attachments)
               ..addColumns([attachments.sortKey])
               ..where(
-                attachments.noteId.equals(noteId) &
-                    attachments.deleted.equals(false),
+                attachments.noteId.equals(noteId),
               )
               ..orderBy([OrderingTerm.desc(attachments.sortKey)])
               ..limit(1))
@@ -471,11 +505,22 @@ class NoteDao extends DatabaseAccessor<AppDatabase> with _$NoteDaoMixin {
     return row == null ? null : labels.map(row.data).toDomain();
   }
 
+  /// The nearest sort key above [key] that any label but [except] holds,
+  /// deleted ones included, or null when there is none.
+  Future<String?> labelKeyAbove(String key, {required String except}) =>
+      _keyBeside(labels, labels.id, labels.sortKey, key, except, above: true);
+
+  /// The nearest sort key below [key], as [labelKeyAbove]. Null for a null
+  /// [key].
+  Future<String?> labelKeyBelow(String? key, {required String except}) =>
+      _keyBeside(labels, labels.id, labels.sortKey, key, except, above: false);
+
+  /// The last place taken among the labels, deleted ones included, since undo
+  /// puts them back where they were.
   Future<String?> lastLabelSortKey() async {
     final row =
         await (selectOnly(labels)
               ..addColumns([labels.sortKey])
-              ..where(labels.deleted.equals(false))
               ..orderBy([OrderingTerm.desc(labels.sortKey)])
               ..limit(1))
             .getSingleOrNull();

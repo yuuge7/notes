@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show DatabaseConnection;
+import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:notes/data/db/database.dart';
@@ -73,6 +73,17 @@ void main() {
         ('Sourdough', 1, false),
         ('Rye', 1, false),
       ]);
+    });
+
+    test('an item added after one just removed goes to the end', () async {
+      await add('Oat milk');
+      final gone = await add('Eggs');
+      await add('Sourdough');
+      await lists.remove(noteId, gone.id);
+
+      await add('Jam', after: gone.id);
+
+      expect((await read()).map((i) => i.$1), ['Oat milk', 'Sourdough', 'Jam']);
     });
 
     test('the first item is never indented', () async {
@@ -218,6 +229,101 @@ void main() {
       ]);
     });
 
+    test('an item dropped by a hidden checked one never takes its place', () async {
+      final a = await add('A');
+      final done = await add('Done');
+      final b = await add('B');
+      final c = await add('C');
+      await lists.setChecked(noteId, done.id, checked: true);
+      // Done sits exactly halfway between A and B.
+      for (final (item, key) in [(a, 'b'), (done, 'm'), (b, 'x'), (c, 'y')]) {
+        await db.noteDao.updateItem(
+          item.id,
+          ChecklistItemsCompanion(sortKey: Value(key)),
+        );
+      }
+
+      // On screen the list is A, B, C, with Done folded away. C goes between
+      // A and B, then B between A and C, and so on.
+      for (var i = 0; i < 6; i++) {
+        final (moved, below) = i.isEven ? (c, b) : (b, c);
+        await lists.move(
+          noteId,
+          moved.id,
+          afterItemId: a.id,
+          beforeItemId: below.id,
+        );
+
+        final items = await lists.items(noteId);
+        expect({for (final item in items) item.sortKey}, hasLength(4));
+        expect(
+          [for (final item in items) if (!item.checked) item.id],
+          [a.id, moved.id, below.id],
+        );
+      }
+    });
+
+    test('an item does not land among the checked children above it', () async {
+      final bakery = await add('Bakery');
+      final rye = await add('Rye', after: bakery.id, indent: 1);
+      final dairy = await add('Dairy', indent: 0);
+      final fruit = await add('Fruit', indent: 0);
+      await lists.setChecked(noteId, rye.id, checked: true);
+
+      // Rye is folded away, so Bakery and Dairy show as neighbours.
+      await lists.move(
+        noteId,
+        fruit.id,
+        afterItemId: bakery.id,
+        beforeItemId: dairy.id,
+      );
+
+      expect((await read()).map((i) => i.$1), ['Bakery', 'Rye', 'Fruit', 'Dairy']);
+    });
+
+    test('a child dropped below a parent stays with it', () async {
+      final bakery = await add('Bakery');
+      final done = await add('Done');
+      final dairy = await add('Dairy');
+      final milk = await add('Oat milk', after: dairy.id, indent: 1);
+      await lists.setChecked(noteId, done.id, checked: true);
+
+      await lists.move(
+        noteId,
+        milk.id,
+        afterItemId: bakery.id,
+        beforeItemId: dairy.id,
+      );
+
+      expect(
+        (await read()).map((i) => i.$1),
+        ['Bakery', 'Oat milk', 'Done', 'Dairy'],
+      );
+    });
+
+    test('items that already share a key are told apart by a move', () async {
+      final a = await add('A');
+      final b = await add('B');
+      final c = await add('C');
+      await db.noteDao.updateItem(
+        b.id,
+        ChecklistItemsCompanion(sortKey: Value(a.sortKey)),
+      );
+      final [first, second, _] = await lists.items(noteId);
+
+      await lists.move(
+        noteId,
+        c.id,
+        afterItemId: first.id,
+        beforeItemId: second.id,
+      );
+
+      expect(
+        [for (final item in await lists.items(noteId)) item.id],
+        [first.id, c.id, second.id],
+      );
+    });
+
     test('an item moves to the very top', () async {
       final first = await add('First');
       final last = await add('Last');
@@ -249,6 +355,19 @@ void main() {
   });
 
   group('converting', () {
+    test('a long text becomes a list with short keys', () async {
+      final textNote = await notes.create(
+        body: [for (var i = 0; i < 2000; i++) 'Line $i'].join('\n'),
+      );
+
+      await lists.toChecklist(textNote.id);
+
+      final items = await lists.items(textNote.id);
+      expect(items.first.text, 'Line 0');
+      expect(items.last.text, 'Line 1999');
+      expect(items.every((item) => item.sortKey.length < 8), isTrue);
+    });
+
     test('a text note becomes a checklist line by line', () async {
       final textNote = await notes.create(
         title: 'Shopping',

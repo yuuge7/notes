@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show DatabaseConnection;
+import 'package:drift/drift.dart' show DatabaseConnection, Value;
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -156,5 +156,56 @@ void main() {
     expect(await unpinnedTitles(), before);
     // The press still selected the note, as a plain long-press would.
     expect(find.byTooltip('Clear selection'), findsOneWidget);
+  });
+
+  testWidgets('a day the order splits in two shows as two sections', (
+    tester,
+  ) async {
+    // As an import can leave it: a note from days ago among today's.
+    await tester.runAsync(() async {
+      final now = DateTime.now();
+      for (final (title, key, day) in [
+        ('Newest', 'n', 0),
+        ('Old one', 'o', 5),
+        ('Earlier', 'p', 0),
+      ]) {
+        final at = DateTime(now.year, now.month, now.day - day, 12);
+        await db.noteDao.insertNote(
+          NotesCompanion.insert(
+            id: title,
+            sortKey: key,
+            createdAtMs: at.millisecondsSinceEpoch,
+            updatedAtMs: at.millisecondsSinceEpoch,
+            title: Value(title),
+          ),
+        );
+      }
+    });
+
+    await pumpGrid(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('TODAY'), findsNWidgets(2));
+    expect(find.text('Earlier'), findsOneWidget);
+  });
+
+  testWidgets('selection ends when the selected note leaves the page', (
+    tester,
+  ) async {
+    await pumpGrid(tester);
+    await tester.longPress(find.text('Groceries'));
+    await settle(tester);
+    expect(find.byTooltip('Clear selection'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      final groceries = (await db.noteDao.loadShelf(
+        Shelf.active,
+      )).firstWhere((note) => note.title == 'Groceries');
+      await db.noteDao.softDelete(groceries.id);
+    });
+    await settle(tester);
+
+    expect(find.byTooltip('Clear selection'), findsNothing);
+    expect(find.text('Take a note'), findsOneWidget);
   });
 }

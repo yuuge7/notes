@@ -285,4 +285,40 @@ void main() {
     expect(await labelsOn(tester, 'Dentist'), ['Home', 'Admin']);
     await unmount(tester);
   });
+
+  testWidgets('a note that left the label page while open is still archived', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    final label = (await tester.runAsync(() async {
+      final labels = LabelRepository(db.noteDao);
+      final label = await labels.create('Garage');
+      final bike = (await db.noteDao.loadShelf(
+        Shelf.active,
+      )).firstWhere((note) => note.title == 'Bike');
+      await labels.setOnNotes([bike.id], label.id, on: true);
+      return (id: label.id, noteId: bike.id);
+    }))!;
+    await tester.pumpWidget(const SizedBox());
+    await pumpApp(tester, at: '/label/${label.id}');
+    await tester.tap(find.text('Bike'));
+    await settle(tester);
+
+    // Taken off the label, the card goes from the page under the editor.
+    await tester.runAsync(
+      () => LabelRepository(
+        db.noteDao,
+      ).setOnNotes([label.noteId], label.id, on: false),
+    );
+    await settle(tester);
+    await tester.tap(find.byTooltip('Archive'));
+    await settle(tester);
+
+    final note = (await tester.runAsync(
+      () => db.noteDao.loadNote(label.noteId),
+    ))!;
+    expect(note.archived, isTrue);
+    expect(find.text('Note archived'), findsOneWidget);
+    await unmount(tester);
+  });
 }

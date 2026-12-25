@@ -49,6 +49,13 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // A copy under way still finishes; the thread goes once it has, rather
+        // than one being left behind by every activity Android rebuilds.
+        io.shutdown()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         WidgetLaunch.read(intent)?.let { widgets?.deliver(it) }

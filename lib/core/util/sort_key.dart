@@ -20,6 +20,14 @@ abstract final class SortKey {
   /// Pass an empty string for an open end: `between('', 'm')` yields a key
   /// before `m`, `between('m', '')` one after it.
   static String between(String prev, String next) {
+    if (prev.isEmpty && next.isEmpty) return first;
+    if (prev.isEmpty) return before(next);
+    if (next.isEmpty) return after(prev);
+    return _halve(prev, next);
+  }
+
+  /// The key halfway between [prev] and [next], either of which may be open.
+  static String _halve(String prev, String next) {
     assert(
       prev.isEmpty || next.isEmpty || prev.compareTo(next) < 0,
       'prev must sort before next, got "$prev" and "$next"',
@@ -78,7 +86,7 @@ abstract final class SortKey {
     void fill(int low, int high, String prev, String next) {
       if (low > high) return;
       final middle = (low + high) ~/ 2;
-      final key = between(prev, next);
+      final key = _halve(prev, next);
       keys[middle] = key;
       fill(low, middle - 1, prev, key);
       fill(middle + 1, high, key, next);
@@ -88,9 +96,55 @@ abstract final class SortKey {
     return keys;
   }
 
-  /// A key that sorts before [key].
-  static String before(String key) => between('', key);
+  /// How many characters an open end is counted in; see [before].
+  static const int _step = 4;
 
-  /// A key that sorts after [key].
-  static String after(String key) => between(key, '');
+  /// A key that sorts before [key].
+  ///
+  /// Counts down one from the first characters of [key], rather than halving
+  /// the space below it: every new note takes a key before all others, and
+  /// halving would add a character every few notes, for good. Counting takes
+  /// hundreds of thousands of notes to add four.
+  static String before(String key) {
+    final digits = _head(key, unless: 97);
+    do {
+      _count(digits, -1);
+    } while (digits.last == 97 && digits.any((digit) => digit != 97));
+    final counted = String.fromCharCodes(digits);
+    // Counted all the way down: carry on in the space below, from its top.
+    return digits.last == 97 ? '$counted${'z' * _step}' : counted;
+  }
+
+  /// A key that sorts after [key], counting up as [before] counts down.
+  static String after(String key) {
+    final digits = _head(key, unless: 122);
+    do {
+      _count(digits, 1);
+    } while (digits.last == 97);
+    return String.fromCharCodes(digits);
+  }
+
+  /// The start of [key], filled out with `a`s to a whole number of steps, and
+  /// long enough to hold a character other than [unless], so that there is
+  /// room to count.
+  static List<int> _head(String key, {required int unless}) {
+    var length = _step;
+    while (true) {
+      final digits = [
+        for (var i = 0; i < length; i++)
+          if (i < key.length) key.codeUnitAt(i) else 97,
+      ];
+      if (digits.any((digit) => digit != unless)) return digits;
+      length += _step;
+    }
+  }
+
+  /// Adds [by], one up or one down, to [digits] read as a number.
+  static void _count(List<int> digits, int by) {
+    for (var i = digits.length - 1; i >= 0; i--) {
+      digits[i] += by;
+      if (digits[i] >= 97 && digits[i] <= 122) return;
+      digits[i] = by > 0 ? 97 : 122;
+    }
+  }
 }

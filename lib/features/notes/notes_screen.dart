@@ -60,7 +60,11 @@ class NotesScreen extends ConsumerWidget {
     }
     final page = notes?.value;
     final noteList = page?.notes ?? const <Note>[];
-    final selection = ref.watch(noteSelectionProvider(Shelf.active));
+    // Only notes on this page: the grid and the label pages share a selection,
+    // and a selected note can leave the page, such as by losing its label.
+    final selection = ref
+        .watch(noteSelectionProvider(Shelf.active))
+        .intersection({for (final note in noteList) note.id});
     final selecting = selection.isNotEmpty;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final colors = Theme.of(context).colors;
@@ -240,6 +244,9 @@ class _ComposeTileState extends ConsumerState<_ComposeTile> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colors;
     final reduced = MediaQuery.disableAnimationsOf(context);
+    // Looked up now, not as the editor closes: by then this page may be gone.
+    final navigator = Navigator.of(context);
+    final repository = ref.watch(noteRepositoryProvider);
 
     return OpenContainer<EditorOutcome>(
       transitionDuration: Motion.of(context, Motion.container),
@@ -255,9 +262,8 @@ class _ComposeTileState extends ConsumerState<_ComposeTile> {
         borderRadius: BorderRadius.all(Radius.circular(Radii.bar)),
       ),
       tappable: false,
-      onClosed: (outcome) => unawaited(
-        applyEditorOutcome(context, ref.read(noteRepositoryProvider), outcome),
-      ),
+      onClosed: (outcome) =>
+          unawaited(applyEditorOutcome(navigator, repository, outcome)),
       closedBuilder: (context, open) {
         // A photo note opens only once there is a photo: closing the picker
         // or the camera leaves the grid as it was.
@@ -432,8 +438,19 @@ class _NotesGridState extends State<_NotesGrid> {
   bool _dragging = false;
   double _step = 0;
 
+  /// Draws the day headers again as the app comes back, so notes left on
+  /// screen overnight do not still say TODAY in the morning.
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: () => setState(() {}));
+  }
+
   @override
   void dispose() {
+    _lifecycle.dispose();
     _autoScroll?.cancel();
     _scroll.dispose();
     super.dispose();
@@ -515,9 +532,13 @@ class _NotesGridState extends State<_NotesGrid> {
         ),
     ];
     var start = 0;
+    // The grid follows the manual order, so a day can come up more than once.
+    // Each run of it is a section of its own and needs its own key.
+    final seen = <DateTime, int>{};
     for (final (group, dayNotes) in days) {
+      final run = seen.update(group.day, (n) => n + 1, ifAbsent: () => 0);
       sections.add((
-        id: 'day-${group.day.millisecondsSinceEpoch}',
+        id: 'day-${group.day.millisecondsSinceEpoch}${run == 0 ? '' : '-$run'}',
         label: group.label,
         notes: dayNotes,
         start: start,

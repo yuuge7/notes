@@ -39,6 +39,13 @@ class ChecklistEdits {
   TextEditingController controllerFor(ChecklistItem item) => _controllers
       .putIfAbsent(item.id, () => TextEditingController(text: item.text));
 
+  /// Puts [text] in the field of [itemId], even while it is being edited, for
+  /// a change this page made to it itself.
+  void replace(String itemId, String text) {
+    final controller = _controllers[itemId];
+    if (controller != null && controller.text != text) controller.text = text;
+  }
+
   FocusNode focusFor(String itemId) =>
       _focusNodes.putIfAbsent(itemId, FocusNode.new);
 
@@ -271,7 +278,12 @@ class _ChecklistSectionState extends ConsumerState<ChecklistSection> {
     }
     await _edits.flush();
     final result = await _repository.mergeIntoPrevious(noteId, item.id);
-    if (result != null) _focus(result.itemId, result.cursor);
+    if (result == null) return;
+    // Its field may have the focus before the joined text arrives from the
+    // database, and a field being edited is left alone then. Typing would go
+    // into the old text, and the line joined onto it would be lost.
+    _edits.replace(result.itemId, result.text);
+    _focus(result.itemId, result.cursor);
   }
 
   Future<void> _setChecked(ChecklistItem item, {required bool checked}) async {
@@ -317,6 +329,14 @@ class _ChecklistSectionState extends ConsumerState<ChecklistSection> {
         beforeItemId: target < rest.length ? rest[target].id : null,
       ),
     );
+  }
+
+  /// Moves the item at [index] down past the next one. A parent takes its
+  /// children along, so it goes past what follows them; null when nothing
+  /// does.
+  VoidCallback? _moveDown(List<ChecklistItem> shown, int index) {
+    final to = index + 1 + ChecklistRules.childrenOf(shown, index).length;
+    return to < shown.length ? () => _reorder(shown, index, to) : null;
   }
 
   @override
@@ -367,9 +387,7 @@ class _ChecklistSectionState extends ConsumerState<ChecklistSection> {
                 onMoveUp: index > 0 && !widget.readOnly
                     ? () => _reorder(shown, index, index - 1)
                     : null,
-                onMoveDown: index < shown.length - 1 && !widget.readOnly
-                    ? () => _reorder(shown, index, index + 1)
-                    : null,
+                onMoveDown: widget.readOnly ? null : _moveDown(shown, index),
                 onChanged: (text) => _changed(item, text),
                 onSubmitted: item.checked
                     ? () {}

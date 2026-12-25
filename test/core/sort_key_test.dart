@@ -40,6 +40,37 @@ void main() {
       expect(keys.toSet().length, keys.length);
     });
 
+    test('thousands of notes on top of each other keep their keys short', () {
+      // Every capture goes above the last, so the key of the newest note must
+      // not grow with the number of notes ever written.
+      var top = SortKey.first;
+      var bottom = SortKey.first;
+      for (var i = 0; i < 20000; i++) {
+        final above = SortKey.before(top);
+        final below = SortKey.after(bottom);
+        expect(above.compareTo(top), lessThan(0));
+        expect(below.compareTo(bottom), greaterThan(0));
+        expect(above.endsWith('a') || below.endsWith('a'), isFalse);
+        top = above;
+        bottom = below;
+      }
+      expect(top.length, lessThanOrEqualTo(4));
+      expect(bottom.length, lessThanOrEqualTo(4));
+    });
+
+    test('there is always room past either end', () {
+      for (final key in ['b', 'ab', 'aab', 'aaab', 'aaabq', 'aaaazzzz']) {
+        final above = SortKey.before(key);
+        expect(above.compareTo(key), lessThan(0), reason: '$above, $key');
+        expect(above.endsWith('a'), isFalse);
+      }
+      for (final key in ['z', 'zz', 'zzzy', 'zzzz', 'zzzzz', 'zzzzzzzz']) {
+        final below = SortKey.after(key);
+        expect(below.compareTo(key), greaterThan(0), reason: '$below, $key');
+        expect(below.endsWith('a'), isFalse);
+      }
+    });
+
     test('random inserts between neighbours keep a strict order', () {
       final random = Random(7);
       final keys = <String>[SortKey.first];

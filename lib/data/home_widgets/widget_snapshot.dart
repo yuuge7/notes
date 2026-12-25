@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:collection/collection.dart';
 import 'package:notes/core/util/checklist_rules.dart';
+import 'package:notes/core/util/clip_text.dart';
 import 'package:notes/core/util/note_description.dart';
 import 'package:notes/data/db/note_dao.dart';
 import 'package:notes/data/device/home_widgets.dart';
@@ -206,7 +207,7 @@ Map<String, Object?> _encodePage(Note note, CheckedItems checkedItems) {
       if (progress.isNotEmpty) progress,
     ].join('. '),
     'body': body.length > widgetPageBodyLength
-        ? '${body.substring(0, widgetPageBodyLength).trimRight()}…'
+        ? '${clipText(body, widgetPageBodyLength).trimRight()}…'
         : body,
     'items': [
       for (final item in shownOpen) encodeItem(item, indent: item.indent),
@@ -246,7 +247,7 @@ Map<String, Object?> _encodeNote(Note note) {
     'pigment': note.pigment.name,
     'title': title,
     'body': body.length > widgetBodyLength
-        ? '${body.substring(0, widgetBodyLength).trimRight()}…'
+        ? '${clipText(body, widgetBodyLength).trimRight()}…'
         : body,
     'items': [
       for (final item in shown)

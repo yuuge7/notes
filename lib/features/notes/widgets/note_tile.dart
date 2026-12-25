@@ -139,6 +139,9 @@ class NoteTile extends ConsumerWidget {
     );
     final reduced = MediaQuery.disableAnimationsOf(context);
     final move = reorder;
+    // Looked up now, not as the editor closes: by then this tile may be gone.
+    final navigator = Navigator.of(context);
+    final repository = ref.watch(noteRepositoryProvider);
 
     return OpenContainer<EditorOutcome>(
       transitionDuration: Motion.of(context, Motion.container),
@@ -154,9 +157,8 @@ class NoteTile extends ConsumerWidget {
         borderRadius: BorderRadius.all(Radius.circular(Radii.card)),
       ),
       tappable: false,
-      onClosed: (outcome) => unawaited(
-        applyEditorOutcome(context, ref.read(noteRepositoryProvider), outcome),
-      ),
+      onClosed: (outcome) =>
+          unawaited(applyEditorOutcome(navigator, repository, outcome)),
       closedBuilder: (context, open) => NoteCard(
         note: note,
         selected: selected,

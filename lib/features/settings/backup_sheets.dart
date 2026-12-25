@@ -236,6 +236,7 @@ class _ImportSheetState extends ConsumerState<ImportSheet> {
         !await confirmReplace(context, preview.replace)) {
       return;
     }
+    if (!mounted) return;
 
     setState(() {
       _importing = true;

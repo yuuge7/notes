@@ -116,6 +116,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Set when the page closes through an action (archive, delete, copy), so
   /// the close does not also tidy or discard the note.
   bool _leaving = false;
+
+  /// Whether such an action is saving before it closes the page. A second tap
+  /// in that moment must not close another page as well.
+  bool _closing = false;
   Timer? _debounce;
   late final AppLifecycleListener _lifecycle;
 
@@ -123,6 +127,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   // does not stamp it as edited or mark it changed for sync.
   String _savedTitle = '';
   String _savedBody = '';
+
+  /// When that was. A copy of the note older than this holds text already
+  /// replaced from here.
+  DateTime? _savedAt;
 
   // Choices made before the note exists, applied when it is created.
   Pigment _draftPigment = Pigment.graphite;
@@ -179,6 +187,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     _body.text = note.body;
     _savedTitle = note.title;
     _savedBody = note.body;
+    _savedAt = note.updatedAt;
     setState(() {
       _isChecklist = note.isChecklist;
       _seeded = true;
@@ -266,6 +275,35 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await _repository.saveText(id, title: title, body: list ? null : text);
     _savedTitle = title;
     _savedBody = text;
+    _savedAt = DateTime.now();
+  }
+
+  /// Takes in text changed somewhere other than this page: the same note can
+  /// be open twice, here and above from its notification or its widget, and
+  /// typing here again would otherwise write the old text over the new.
+  ///
+  /// A field with typing not yet saved keeps it.
+  void _takeOutsideEdit(Note? note) {
+    final savedAt = _savedAt;
+    if (note == null || savedAt == null || !note.updatedAt.isAfter(savedAt)) {
+      return;
+    }
+    if (note.title != _savedTitle && _title.text == _savedTitle) {
+      _replaceText(_title, note.title);
+      _savedTitle = note.title;
+    }
+    if (note.body != _savedBody && _body.text == _savedBody) {
+      _replaceText(_body, note.body);
+      _savedBody = note.body;
+    }
+  }
+
+  static void _replaceText(TextEditingController field, String text) {
+    final cursor = field.selection.isValid ? field.selection.extentOffset : 0;
+    field.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: cursor.clamp(0, text.length)),
+    );
   }
 
   Future<String> _ensureNote([String title = '', String body = '']) {
@@ -291,6 +329,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     _checklist.noteId = note.id;
     _savedTitle = title;
     _savedBody = list ? '' : body;
+    _savedAt = DateTime.now();
     if (mounted) setState(() {});
     return note.id;
   }
@@ -330,32 +369,47 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Saves, closes the page, and hands the result of [outcome] to whoever
   /// opened it.
   Future<void> _leave(EditorOutcome Function(String id) outcome) async {
-    final navigator = Navigator.of(context);
+    if (_closing) return;
     if (_isEmptyDraft || _isUntouchedNew) {
-      navigator.pop();
+      Navigator.of(context).pop();
       return;
     }
-    _debounce?.cancel();
-    await _checklist.flush();
-    await _save(_title.text, _body.text);
-    final id = await _ensureNote(_title.text, _body.text);
-    _leaving = true;
-    navigator.pop(outcome(id));
+    await _closeWith((id) async => outcome(id));
   }
 
   Future<void> _copy() async {
-    if (_isEmptyDraft || _isUntouchedNew) return;
+    if (_closing || _isEmptyDraft || _isUntouchedNew) return;
+    final attachments = ref.read(attachmentRepositoryProvider);
+    await _closeWith((id) async {
+      final copy = await _repository.duplicate(id);
+      await attachments.copyAll(from: id, to: copy.id);
+      return Copied(copy.id);
+    });
+  }
+
+  /// Saves what is typed, then closes the page with what [finish] makes of
+  /// the note.
+  Future<void> _closeWith(
+    Future<EditorOutcome> Function(String id) finish,
+  ) async {
     final navigator = Navigator.of(context);
-    _debounce?.cancel();
-    await _checklist.flush();
-    await _save(_title.text, _body.text);
-    final source = await _ensureNote(_title.text, _body.text);
-    final copy = await _repository.duplicate(source);
-    await ref
-        .read(attachmentRepositoryProvider)
-        .copyAll(from: source, to: copy.id);
-    _leaving = true;
-    navigator.pop(Copied(copy.id));
+    final route = ModalRoute.of(context);
+    _closing = true;
+    try {
+      _debounce?.cancel();
+      await _checklist.flush();
+      await _save(_title.text, _body.text);
+      final outcome = await finish(
+        await _ensureNote(_title.text, _body.text),
+      );
+      // Closed with back while that was being saved, or covered by another
+      // page: closing now would close the wrong one.
+      if (!mounted || !(route?.isCurrent ?? true)) return;
+      _leaving = true;
+      navigator.pop(outcome);
+    } finally {
+      _closing = false;
+    }
   }
 
   /// Hands the launcher a note widget showing this note, saved first so the
@@ -411,9 +465,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await _save(_title.text, _body.text);
     final id = await _ensureNote(_title.text, _body.text);
     await _lists.toChecklist(id);
+    if (!mounted) return;
     _body.text = '';
     _savedBody = '';
-    if (mounted) setState(() => _isChecklist = true);
+    setState(() => _isChecklist = true);
   }
 
   /// Turns the list back into text, one line per item.
@@ -427,9 +482,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await _save(_title.text, _body.text);
     await _lists.toText(id);
     final note = await _repository.load(id);
+    if (!mounted) return;
     _body.text = note?.body ?? '';
     _savedBody = _body.text;
-    if (mounted) setState(() => _isChecklist = false);
+    setState(() => _isChecklist = false);
   }
 
   Future<void> _uncheckAll() async {
@@ -462,9 +518,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Asks where an image should come from, then adds what comes back.
   Future<void> _chooseImages() async {
     if (widget.readOnly) return;
+    final photos = ref.read(photoSourceProvider);
     final choice = await showAddImageSheet(context);
     if (choice == null) return;
-    final photos = ref.read(photoSourceProvider);
     final files = switch (choice) {
       PhotoChoice.pick => await photos.pickPhotos(),
       PhotoChoice.camera => [?await photos.takePhoto()],
@@ -484,7 +540,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     await _save(_title.text, _body.text);
     final id = await _ensureNote(_title.text, _body.text);
     final result = await attachments.addImages(id, files);
-    if (mounted) setState(() => _adding -= files.length);
+    _adding -= files.length;
+    if (mounted) {
+      setState(() {});
+    } else if (_createdHere && !_leaving && _adding == 0) {
+      // The page closed on a note that was to hold these photos. With none of
+      // them added there may be nothing on it.
+      await _repository.discardIfBlank(id);
+    }
     if (result.failed > 0) {
       showMessage(
         messenger,
@@ -623,6 +686,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     final colors = Theme.of(context).colors;
     final id = _noteId;
     final note = id == null ? null : ref.watch(noteByIdProvider(id)).value;
+    if (id != null) {
+      ref.listen(
+        noteByIdProvider(id),
+        (_, latest) => _takeOutsideEdit(latest.value),
+      );
+    }
     if (note != null) _isChecklist = note.isChecklist;
     final isChecklist = _isChecklist;
     final pigment = note?.pigment ?? _draftPigment;

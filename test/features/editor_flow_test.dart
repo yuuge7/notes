@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:notes/core/theme/app_theme.dart';
 import 'package:notes/data/db/database.dart';
 import 'package:notes/data/providers.dart';
+import 'package:notes/data/repository/note_repository.dart';
+import 'package:notes/features/editor/editor_outcome.dart';
+import 'package:notes/features/editor/editor_screen.dart';
 import 'package:notes/features/notes/notes_screen.dart';
 
 /// End-to-end flows through the grid and the editor, against a real in-memory
@@ -191,5 +196,72 @@ void main() {
     final bike = tester.getTopLeft(find.text('Bike')).dy;
     expect(bike, greaterThan(pinnedHeader));
     expect(bike, lessThan(todayHeader));
+  });
+
+  testWidgets('two quick taps on archive close the editor once', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Bike'));
+    await settle(tester);
+
+    // Both land before the first has finished saving what was typed.
+    await tester.enterText(find.widgetWithText(TextField, 'Bike'), 'Bicycle');
+    final archive = tester
+        .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.archive_outlined))
+        .onPressed!;
+    archive();
+    archive();
+    await settle(tester);
+
+    expect(find.text('7 NOTES'), findsOneWidget);
+    expect(find.text('Note archived'), findsOneWidget);
+  });
+
+  testWidgets('back while archive is saving leaves the grid open', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Bike'));
+    await settle(tester);
+
+    await tester.enterText(find.widgetWithText(TextField, 'Bike'), 'Bicycle');
+    tester
+        .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.archive_outlined))
+        .onPressed!();
+    Navigator.of(tester.element(find.byType(EditorScreen))).pop();
+    await settle(tester);
+
+    expect(find.byType(NotesScreen), findsOneWidget);
+    expect(find.text('Bicycle'), findsOneWidget);
+  });
+
+  testWidgets('a note open twice takes the text typed in the other page', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    await tester.tap(find.text('Bike'));
+    await settle(tester);
+
+    // Its notification or widget opens the same note over the first page.
+    final repository = NoteRepository(db.noteDao);
+    final context = tester.element(find.byType(EditorScreen));
+    final id = tester.widget<EditorScreen>(find.byType(EditorScreen)).noteId!;
+    unawaited(openEditor(context, repository, noteId: id));
+    await settle(tester);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Rear brake pads are down to the metal.'),
+      'Pads ordered.',
+    );
+    await closeEditor(tester);
+
+    // Back on the first page, which was never told.
+    expect(find.widgetWithText(TextField, 'Pads ordered.'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, 'Bike'), 'Bicycle');
+    await closeEditor(tester);
+
+    final note = (await tester.runAsync(() => repository.load(id)))!;
+    expect(note.title, 'Bicycle');
+    expect(note.body, 'Pads ordered.');
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
@@ -13,6 +14,7 @@ import 'package:notes/data/db/note_dao.dart';
 import 'package:notes/data/media/media_store.dart';
 import 'package:notes/data/providers.dart';
 import 'package:notes/data/repository/attachment_repository.dart';
+import 'package:notes/data/repository/note_repository.dart';
 import 'package:notes/domain/model/attachment.dart';
 import 'package:notes/domain/model/note.dart';
 import 'package:notes/domain/model/note_type.dart';
@@ -31,6 +33,7 @@ void main() {
   late Directory root;
   late Directory picked;
   late FakePhotoSource photos;
+  late FakeImageProcessor processor;
 
   setUp(() {
     db = AppDatabase(
@@ -42,6 +45,7 @@ void main() {
     root = Directory.systemTemp.createTempSync('notes_media_');
     picked = Directory.systemTemp.createTempSync('notes_picked_');
     photos = FakePhotoSource();
+    processor = FakeImageProcessor();
   });
 
   tearDown(() async {
@@ -81,7 +85,7 @@ void main() {
   List<Override> overrides() => [
     appDatabaseProvider.overrideWithValue(db),
     mediaRootProvider.overrideWith((ref) async => root),
-    imageProcessorProvider.overrideWithValue(FakeImageProcessor()),
+    imageProcessorProvider.overrideWithValue(processor),
     photoSourceProvider.overrideWithValue(photos),
   ];
 
@@ -299,5 +303,24 @@ void main() {
     expect(find.text('+2'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('5 images')), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('a new note whose photo fails after it closes leaves no card', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    processor.gate = gate;
+    await pumpGrid(tester);
+    photos.picks = [photo('good.jpg')];
+    await tester.tap(find.byTooltip('Add photos'));
+    await settle(tester);
+    expect(await tester.runAsync(NoteRepository(db.noteDao).count), 9);
+
+    await tester.tap(find.byTooltip('Back'));
+    await settle(tester);
+    gate.completeError(const FileSystemException('No space left'));
+    await settle(tester);
+
+    expect(await tester.runAsync(NoteRepository(db.noteDao).count), 8);
   });
 }

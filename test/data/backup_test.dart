@@ -196,6 +196,16 @@ void main() {
       }
     });
 
+    test('a place with a very long sort key does not spoil the export', () async {
+      final note = await a.notes.create(title: 'Tiles');
+      final key = '${'n' * 2000}b';
+      await a.db.noteDao.updateNote(note.id, NotesCompanion(sortKey: Value(key)));
+
+      await importInto(b, await exportFrom(a), ImportMode.replace);
+
+      expect((await b.titled('Tiles')).sortKey, key);
+    });
+
     test('an export of the import is the same file, entry for entry', () async {
       await fill(a);
       final first = await exportFrom(a);
@@ -428,6 +438,25 @@ void main() {
       );
       expect((await b.titled('Tiles')).labels.single.id, work.id);
     });
+
+    test(
+      'a label deleted and made again here is worn by the notes in the file',
+      () async {
+        final note = await a.notes.create(title: 'Tiles');
+        final old = await a.labels.create('Home');
+        await a.labels.setOnNotes([note.id], old.id, on: true);
+        final file = await exportFrom(a);
+        await importInto(b, file, ImportMode.replace);
+        await b.notes.deleteForever(note.id);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await b.labels.delete(old.id);
+        final again = await b.labels.create('Home');
+
+        await importInto(b, file, ImportMode.merge);
+
+        expect((await b.titled('Tiles')).labels.single.id, again.id);
+      },
+    );
 
     test('new labels go after the labels here', () async {
       await a.labels.create('Zebra');

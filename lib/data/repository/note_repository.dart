@@ -51,7 +51,9 @@ class NoteRepository {
     String title = '',
     String body = '',
     Pigment pigment = Pigment.graphite,
-  }) async {
+    // In one transaction, so two notes made at once cannot both read the same
+    // top of the grid and take the same place.
+  }) => _dao.inTransaction(() async {
     final id = newId();
     final now = DateTime.now();
     await _dao.insertNote(
@@ -67,7 +69,7 @@ class NoteRepository {
       ),
     );
     return (await _dao.loadNote(id))!;
-  }
+  });
 
   Future<void> saveText(String id, {String? title, String? body}) => _dao
       .updateNote(
@@ -231,9 +233,20 @@ class NoteRepository {
   ///
   /// Pass null for an open end. Writes one row: fractional keys mean the rest
   /// of the table is untouched.
+  ///
+  /// The two are neighbours on the page the note was moved on. Notes that page
+  /// does not show, without its label, pinned, archived, or in the trash, may
+  /// sit between them, so the note goes right beside one of the two rather
+  /// than halfway, where it could take the very key of a note out of sight.
   Future<void> reorder(String id, {String? prevKey, String? nextKey}) =>
-      _dao.updateNote(
-        id,
-        NotesCompanion(sortKey: Value(SortKey.between(prevKey ?? '', nextKey ?? ''))),
-      );
+      _dao.inTransaction(() async {
+        final low = prevKey ?? await _dao.noteKeyBelow(nextKey, except: id);
+        final high = prevKey == null
+            ? nextKey
+            : await _dao.noteKeyAbove(prevKey, except: id);
+        await _dao.updateNote(
+          id,
+          NotesCompanion(sortKey: Value(SortKey.between(low ?? '', high ?? ''))),
+        );
+      });
 }

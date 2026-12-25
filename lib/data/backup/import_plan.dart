@@ -240,7 +240,9 @@ class _Labels {
       return;
     }
 
-    _ids[label.id] = label.id;
+    // Deleted here, with another label since made under its name: the file's
+    // notes wear that one, or they would come in without it.
+    _ids[label.id] = here.deleted && twin != null ? twin : label.id;
     // The label here was edited last, or its name is taken by another label:
     // it stays as it is. A label deleted here stays deleted.
     if (!label.updatedAt.isAfter(here.label.updatedAt)) return;

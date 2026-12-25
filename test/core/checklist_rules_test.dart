@@ -145,6 +145,20 @@ void main() {
       );
     });
 
+    test('a dash or star that is part of the text stays', () {
+      final entries = ChecklistRules.fromText(
+        '-5 degrees\n*args\n--flag\n☑Butter\n[x]Tea',
+      );
+
+      expect(entries.map((e) => (e.text, e.checked)), [
+        ('-5 degrees', false),
+        ('*args', false),
+        ('--flag', false),
+        ('Butter', true),
+        ('Tea', true),
+      ]);
+    });
+
     test('a line that is only a mark is dropped', () {
       expect(ChecklistRules.fromText('☐\n- \nReal item'), hasLength(1));
     });

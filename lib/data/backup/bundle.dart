@@ -383,8 +383,9 @@ class _Fields {
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   /// Keys this app makes: letters only, never ending in `a`, below which no
-  /// key could be placed.
-  static final _sortKeyPattern = RegExp(r'^[a-z]{0,255}[b-z]$');
+  /// key could be placed. Of any length: a list reordered in the same spot
+  /// over and over has long ones, and an export must always read back.
+  static final _sortKeyPattern = RegExp(r'^[a-z]*[b-z]$');
 
   Never _fail(String key, String expected) => throw BundleException(
     BundleProblem.damaged,

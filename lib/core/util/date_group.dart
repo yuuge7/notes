@@ -40,7 +40,9 @@ List<(DateGroup, List<T>)> groupByDay<T>(
   DateTime? now,
 }) {
   final today = _midnight(now ?? DateTime.now());
-  final yesterday = today.subtract(const Duration(days: 1));
+  // By the calendar, not 24 hours back: on the day after the clocks change,
+  // that would land an hour off midnight and match no day.
+  final yesterday = DateTime(today.year, today.month, today.day - 1);
 
   final sections = <(DateGroup, List<T>)>[];
   for (final value in values) {

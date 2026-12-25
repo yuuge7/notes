@@ -41,7 +41,7 @@ class _LabelsScreenState extends ConsumerState<LabelsScreen> {
 
     final before = ref.read(labelsProvider).value ?? const <Label>[];
     final label = await repository.create(name);
-    _newName.clear();
+    if (mounted) _newName.clear();
     if (before.any((existing) => existing.id == label.id)) {
       showMessage(messenger, '“${label.name}” is already a label');
     }

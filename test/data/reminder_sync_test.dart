@@ -270,4 +270,63 @@ void main() {
 
     expect(scheduler.pending.keys, unorderedEquals([id, ReminderIds.snoozeOf(id)]));
   });
+
+  group('a notification on screen', () {
+    late String noteId;
+    late int id;
+
+    /// A reminder that has rung, with the sync having run since.
+    Future<void> ring() async {
+      sync.start();
+      final note = await notes.create(title: 'Dentist');
+      noteId = note.id;
+      await reminders.set(noteId, DateTime(2026, 9, 15, 11));
+      await settle();
+      id = await idOf(noteId);
+      now = DateTime(2026, 9, 15, 11, 1);
+      await notes.saveText(noteId, body: 'Bring the card.');
+      await settle();
+      scheduler.log.clear();
+    }
+
+    test('goes when the reminder is done, removed, or in the trash', () async {
+      await ring();
+      await notes.delete(noteId);
+      await settle();
+      expect(scheduler.log, ['cancel $id']);
+
+      // Back out of the trash it has still rung, and is left at that.
+      await notes.restore(noteId);
+      await settle();
+      expect(scheduler.log, ['cancel $id']);
+
+      await reminders.markDone(noteId);
+      await settle();
+      expect(scheduler.log, ['cancel $id', 'cancel $id']);
+    });
+
+    test('goes when the reminder is moved to another time', () async {
+      await ring();
+
+      await reminders.set(noteId, DateTime(2026, 9, 16, 11));
+      await settle();
+
+      expect(scheduler.log, ['cancel $id', 'schedule $id']);
+    });
+
+    test('goes when it is moved before anything else was written', () async {
+      sync.start();
+      final note = await notes.create(title: 'Dentist');
+      await reminders.set(note.id, DateTime(2026, 9, 15, 11));
+      await settle();
+      final id = await idOf(note.id);
+      now = DateTime(2026, 9, 15, 11, 1);
+      scheduler.log.clear();
+
+      await reminders.set(note.id, DateTime(2026, 9, 16, 11));
+      await settle();
+
+      expect(scheduler.log, ['cancel $id', 'schedule $id']);
+    });
+  });
 }

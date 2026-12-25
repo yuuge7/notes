@@ -218,4 +218,33 @@ void main() {
       });
     });
   });
+
+  test('a long name is cut by characters, never through an emoji', () {
+    final emoji = '🥛' * LabelRepository.maxLength;
+    expect(LabelRepository.cleanName(emoji), emoji);
+    expect(LabelRepository.cleanName('$emoji🥛 more'), emoji);
+    expect(LabelRepository.cleanName('a' * 60), 'a' * 50);
+  });
+
+  test('a deleted label brought back does not share a place', () async {
+    final a = await labels.create('A');
+    final b = await labels.create('B');
+    final c = await labels.create('C');
+    final d = await labels.create('D');
+    final deleted = await labels.delete(b.id);
+    // With B gone the page shows A, C, D. D goes between A and C.
+    await labels.reorder(d.id, prevKey: a.sortKey, nextKey: c.sortKey);
+    final last = await labels.delete(c.id);
+    await labels.create('E');
+
+    await labels.restore(deleted);
+    await labels.restore(last);
+
+    final all = await labels.all();
+    expect({for (final label in all) label.sortKey}, hasLength(5));
+    expect(
+      [for (final label in all) label.name],
+      ['A', 'D', 'B', 'C', 'E'],
+    );
+  });
 }
